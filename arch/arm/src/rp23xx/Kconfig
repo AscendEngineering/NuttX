@@ -151,6 +151,19 @@ config RP23XX_SPI_DMATHRESHOLD
 		by polling logic.  But we need a threshold value to determine what
 		is small.  That value is provided by RP23XX_SPI_DMATHRESHOLD.
 
+config RP23XX_SPI_DMA_TIMEOUT_MS
+	int "SPI DMA transfer timeout (ms)"
+	default 20
+	depends on RP23XX_SPI_DMA
+	---help---
+		Time limit for one SPI DMA transfer, added to the time that the
+		words of the transfer need at the SPI clock frequency.  When a
+		received word is lost (receive overrun), the receive DMA channel
+		never completes.  With this limit the transfer is stopped, the
+		receive FIFO is emptied and the transfer returns with the data it
+		has; the caller sees an incomplete transfer as bad data.  0 waits
+		with no limit.
+
 config RP23XX_SPI_DRIVER
 	bool "SPI character driver"
 	default y
