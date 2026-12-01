@@ -664,32 +664,31 @@ static int rp23xx_i2c_reset(struct i2c_master_s *dev)
   subsys = (priv->port == 0) ? RP23XX_RESETS_RESET_I2C0 :
                                RP23XX_RESETS_RESET_I2C1;
 
+  /* Operate the two lines as open drain: the output value stays low, and
+   * the direction selects between a low level (output) and a released line
+   * (input with pull-up).  A push-pull high level on SDA would hide a
+   * device that holds SDA low, and the pin would drive against it.
+   * rp23xx_gpio_init() gives an input with a low output value.
+   */
+
   rp23xx_gpio_init(sda_gpio);
-  rp23xx_gpio_setdir(sda_gpio, true);
   rp23xx_gpio_set_pulls(sda_gpio, true, false);  /* Pull up */
-  rp23xx_gpio_put(sda_gpio, true);
 
   rp23xx_gpio_init(scl_gpio);
-  rp23xx_gpio_setdir(scl_gpio, true);
   rp23xx_gpio_set_pulls(scl_gpio, true, false);
-  rp23xx_gpio_put(scl_gpio, true);
 
-  /* Let SDA go high */
+  up_udelay(10);
 
-  rp23xx_gpio_put(sda_gpio, true);
+  /* Give 9 clocks with SDA released.  A device that was sending data when
+   * the bus master stopped is at an unknown bit of a byte.  In 9 clocks or
+   * fewer it comes to the acknowledge bit, sees no acknowledge (SDA is
+   * high) and stops sending.  It is not sufficient to stop at the first
+   * high level of SDA: that can be a data bit, and the device then
+   * continues to send through the start and the stop that follow.
+   */
 
-  /* Clock the bus until any slaves currently driving it let it go. */
-
-  clock_count = 0;
-  while (!rp23xx_gpio_get(sda_gpio))
+  for (clock_count = 0; clock_count < 9; clock_count++)
     {
-      /* Give up if we have tried too hard */
-
-      if (clock_count++ > 10)
-        {
-          goto out;
-        }
-
       /* Sniff to make sure that clock stretching has finished. If the bus
        * never relaxes, the reset has failed.
        */
@@ -709,24 +708,31 @@ static int rp23xx_i2c_reset(struct i2c_master_s *dev)
 
       /* Drive SCL low */
 
-      rp23xx_gpio_put(scl_gpio, false);
+      rp23xx_gpio_setdir(scl_gpio, true);
       up_udelay(10);
 
-      /* Drive SCL high again */
+      /* Release SCL: the pull-up makes it high again */
 
-      rp23xx_gpio_put(scl_gpio, true);
+      rp23xx_gpio_setdir(scl_gpio, false);
       up_udelay(10);
     }
 
-  /* Generate a start followed by a stop to reset slave state machines. */
+  /* A device still holds SDA: the reset has failed */
 
-  rp23xx_gpio_put(sda_gpio, false);
+  if (!rp23xx_gpio_get(sda_gpio))
+    {
+      goto out;
+    }
+
+  /* Generate a stop: SDA goes high while SCL is high. */
+
+  rp23xx_gpio_setdir(scl_gpio, true);
   up_udelay(10);
-  rp23xx_gpio_put(scl_gpio, false);
+  rp23xx_gpio_setdir(sda_gpio, true);
   up_udelay(10);
-  rp23xx_gpio_put(scl_gpio, true);
+  rp23xx_gpio_setdir(scl_gpio, false);
   up_udelay(10);
-  rp23xx_gpio_put(sda_gpio, true);
+  rp23xx_gpio_setdir(sda_gpio, false);
   up_udelay(10);
 
   ret = OK;
