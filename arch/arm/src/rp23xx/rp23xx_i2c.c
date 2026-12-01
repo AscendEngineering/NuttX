@@ -610,6 +610,36 @@ static int rp23xx_i2c_transfer(struct i2c_master_s *dev,
 }
 
 /****************************************************************************
+ * Name: rp23xx_i2c_reset_scl_high
+ *
+ * Description:
+ *   Wait for a released SCL to be high (a device can stretch the clock).
+ *
+ * Returned Value:
+ *   true when SCL is high; false when it stayed low.
+ *
+ ****************************************************************************/
+
+#ifdef CONFIG_I2C_RESET
+static bool rp23xx_i2c_reset_scl_high(uint32_t scl_gpio)
+{
+  unsigned int stretch_count = 0;
+
+  while (!rp23xx_gpio_get(scl_gpio))
+    {
+      if (stretch_count++ > 10)
+        {
+          return false;
+        }
+
+      up_udelay(10);
+    }
+
+  return true;
+}
+#endif
+
+/****************************************************************************
  * Name: rp23xx_i2c_reset
  *
  * Description:
@@ -628,7 +658,6 @@ static int rp23xx_i2c_reset(struct i2c_master_s *dev)
 {
   struct rp23xx_i2cdev_s *priv = (struct rp23xx_i2cdev_s *)dev;
   unsigned int clock_count;
-  unsigned int stretch_count;
   uint32_t scl_gpio;
   uint32_t sda_gpio;
   uint32_t subsys;
@@ -664,11 +693,8 @@ static int rp23xx_i2c_reset(struct i2c_master_s *dev)
   subsys = (priv->port == 0) ? RP23XX_RESETS_RESET_I2C0 :
                                RP23XX_RESETS_RESET_I2C1;
 
-  /* Operate the two lines as open drain: the output value stays low, and
-   * the direction selects between a low level (output) and a released line
-   * (input with pull-up).  A push-pull high level on SDA would hide a
-   * device that holds SDA low, and the pin would drive against it.
-   * rp23xx_gpio_init() gives an input with a low output value.
+  /* Open drain: the output value stays low, the direction gives a low
+   * level (output) or a released line (input).
    */
 
   rp23xx_gpio_init(sda_gpio);
@@ -679,47 +705,26 @@ static int rp23xx_i2c_reset(struct i2c_master_s *dev)
 
   up_udelay(10);
 
-  /* Give 9 clocks with SDA released.  A device that was sending data when
-   * the bus master stopped is at an unknown bit of a byte.  In 9 clocks or
-   * fewer it comes to the acknowledge bit, sees no acknowledge (SDA is
-   * high) and stops sending.  It is not sufficient to stop at the first
-   * high level of SDA: that can be a data bit, and the device then
-   * continues to send through the start and the stop that follow.
+  /* 9 clocks with SDA released: a device in the middle of a byte comes
+   * to the acknowledge bit, sees no acknowledge and stops sending.
    */
 
   for (clock_count = 0; clock_count < 9; clock_count++)
     {
-      /* Sniff to make sure that clock stretching has finished. If the bus
-       * never relaxes, the reset has failed.
-       */
-
-      stretch_count = 0;
-      while (!rp23xx_gpio_get(scl_gpio))
+      if (!rp23xx_i2c_reset_scl_high(scl_gpio))
         {
-          /* Give up if we have tried too hard */
-
-          if (stretch_count++ > 10)
-            {
-              goto out;
-            }
-
-          up_udelay(10);
+          goto out;
         }
-
-      /* Drive SCL low */
 
       rp23xx_gpio_setdir(scl_gpio, true);
       up_udelay(10);
-
-      /* Release SCL: the pull-up makes it high again */
-
       rp23xx_gpio_setdir(scl_gpio, false);
       up_udelay(10);
     }
 
-  /* A device still holds SDA: the reset has failed */
+  /* The ninth clock must be complete, and SDA must be free */
 
-  if (!rp23xx_gpio_get(sda_gpio))
+  if (!rp23xx_i2c_reset_scl_high(scl_gpio) || !rp23xx_gpio_get(sda_gpio))
     {
       goto out;
     }
@@ -732,6 +737,12 @@ static int rp23xx_i2c_reset(struct i2c_master_s *dev)
   up_udelay(10);
   rp23xx_gpio_setdir(scl_gpio, false);
   up_udelay(10);
+
+  if (!rp23xx_i2c_reset_scl_high(scl_gpio))
+    {
+      goto out;
+    }
+
   rp23xx_gpio_setdir(sda_gpio, false);
   up_udelay(10);
 
