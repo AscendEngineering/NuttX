@@ -1019,9 +1019,7 @@ static void spi_dmaexchange(struct spi_dev_s *dev,
   spi_dmarxsetup(priv, rxbuffer, nwords);
 
 #if CONFIG_RP23XX_SPI_DMA_TIMEOUT_MS > 0
-  /* A completion that arrived after an earlier timeout must not satisfy
-   * the wait of this transfer.
-   */
+  /* Discard a completion that arrived after an earlier timeout */
 
   nxsem_reset(&priv->dmasem, 0);
 #endif
@@ -1204,9 +1202,8 @@ static void spi_dmatrxwait(struct rp23xx_spidev_s *priv, size_t nwords)
   uint32_t val;
 
 #if CONFIG_RP23XX_SPI_DMA_TIMEOUT_MS > 0
-  /* The receive channel never completes when a received word was lost
-   * (receive overrun).  Limit the wait: the configured time plus the time
-   * that the words need on the bus.
+  /* A lost receive word stops the receive channel for good: limit the
+   * wait to the configured time plus the bus time of the words.
    */
 
   uint32_t msec = CONFIG_RP23XX_SPI_DMA_TIMEOUT_MS;
@@ -1232,9 +1229,7 @@ static void spi_dmatrxwait(struct rp23xx_spidev_s *priv, size_t nwords)
                                           RP23XX_DMA_TRANS_COUNT_OFFSET)),
              spi_getreg(priv, RP23XX_SPI_SSPRIS_OFFSET));
 
-      /* Stop the channels before the receive FIFO is emptied, then clear
-       * the overrun flag.  The caller gets the incomplete data.
-       */
+      /* Stop the channels, empty the receive FIFO, clear the overrun */
 
       rp23xx_dmastop(priv->txdmach);
       rp23xx_dmastop(priv->rxdmach);

@@ -156,13 +156,9 @@ config RP23XX_SPI_DMA_TIMEOUT_MS
 	default 20
 	depends on RP23XX_SPI_DMA
 	---help---
-		Time limit for one SPI DMA transfer, added to the time that the
-		words of the transfer need at the SPI clock frequency.  When a
-		received word is lost (receive overrun), the receive DMA channel
-		never completes.  With this limit the transfer is stopped, the
-		receive FIFO is emptied and the transfer returns with the data it
-		has; the caller sees an incomplete transfer as bad data.  0 waits
-		with no limit.
+		Time limit for one SPI DMA transfer, added to the bus time of its
+		words.  At the limit the transfer stops and returns the data it
+		has.  0 waits with no limit.
 
 config RP23XX_SPI_DRIVER
 	bool "SPI character driver"
