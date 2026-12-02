@@ -39,6 +39,8 @@
 #include <nuttx/irq.h>
 #include <nuttx/arch.h>
 #include <nuttx/mutex.h>
+#include <nuttx/clock.h>
+#include <nuttx/semaphore.h>
 #include <nuttx/spi/spi.h>
 
 #include "arm_internal.h"
@@ -115,7 +117,7 @@ static void spi_dmatxsetup(struct rp23xx_spidev_s *priv,
                            const void *txbuffer, size_t nwords);
 static void spi_dmarxsetup(struct rp23xx_spidev_s *priv,
                            const void *rxbuffer, size_t nwords);
-static void spi_dmatrxwait(struct rp23xx_spidev_s *priv);
+static void spi_dmatrxwait(struct rp23xx_spidev_s *priv, size_t nwords);
 #ifndef CONFIG_SPI_EXCHANGE
 static void spi_dmasndblock(struct spi_dev_s *dev,
                             const void *buffer, size_t nwords);
@@ -1016,6 +1018,12 @@ static void spi_dmaexchange(struct spi_dev_s *dev,
   spi_dmatxsetup(priv, txbuffer, nwords);
   spi_dmarxsetup(priv, rxbuffer, nwords);
 
+#if CONFIG_RP23XX_SPI_DMA_TIMEOUT_MS > 0
+  /* Discard a completion that arrived after an earlier timeout */
+
+  nxsem_reset(&priv->dmasem, 0);
+#endif
+
   /* Start the DMAs */
 
   rp23xx_dmastart(priv->rxdmach, spi_dmarxcallback, priv);
@@ -1023,7 +1031,7 @@ static void spi_dmaexchange(struct spi_dev_s *dev,
 
   /* Then wait for each to complete */
 
-  spi_dmatrxwait(priv);
+  spi_dmatrxwait(priv, nwords);
 }
 
 #ifndef CONFIG_SPI_EXCHANGE
@@ -1189,10 +1197,58 @@ static void spi_dmarxsetup(struct rp23xx_spidev_s *priv,
  *
  ****************************************************************************/
 
-static void spi_dmatrxwait(struct rp23xx_spidev_s *priv)
+static void spi_dmatrxwait(struct rp23xx_spidev_s *priv, size_t nwords)
 {
   uint32_t val;
 
+#if CONFIG_RP23XX_SPI_DMA_TIMEOUT_MS > 0
+  /* A lost receive word stops the receive channel for good: limit the
+   * wait to the configured time plus the bus time of the words.
+   */
+
+  uint32_t msec = CONFIG_RP23XX_SPI_DMA_TIMEOUT_MS;
+  int ret;
+
+  if (priv->actual > 0)
+    {
+      msec += ((uint32_t)nwords * 16) / (priv->actual / 1000 + 1) + 1;
+    }
+
+  ret = nxsem_tickwait_uninterruptible(&priv->dmasem, MSEC2TICK(msec));
+
+  if (ret == OK)
+    {
+      ret = nxsem_tickwait_uninterruptible(&priv->dmasem, MSEC2TICK(msec));
+    }
+
+  if (ret != OK)
+    {
+      spierr("dma timeout: %d, rx left %" PRIu32 ", ris 0x%" PRIx32 "\n",
+             ret,
+             getreg32(rp23xx_dma_register(priv->rxdmach,
+                                          RP23XX_DMA_TRANS_COUNT_OFFSET)),
+             spi_getreg(priv, RP23XX_SPI_SSPRIS_OFFSET));
+
+      /* Stop the channels, empty the receive FIFO, clear the overrun */
+
+      rp23xx_dmastop(priv->txdmach);
+      rp23xx_dmastop(priv->rxdmach);
+
+      val = spi_getreg(priv, RP23XX_SPI_SSPDMACR_OFFSET);
+      val &= ~(RP23XX_SPI_SSPDMACR_RXDMAE | RP23XX_SPI_SSPDMACR_TXDMAE);
+      spi_putreg(priv, RP23XX_SPI_SSPDMACR_OFFSET, val);
+
+      while (spi_getreg(priv, RP23XX_SPI_SSPSR_OFFSET) &
+             RP23XX_SPI_SSPSR_RNE)
+        {
+          spi_getreg(priv, RP23XX_SPI_SSPDR_OFFSET);
+        }
+
+      spi_putreg(priv, RP23XX_SPI_SSPICR_OFFSET, RP23XX_SPI_SSPICR_RORIC);
+    }
+#else
+  UNUSED(nwords);
+
   if (nxsem_wait_uninterruptible(&priv->dmasem) != OK)
     {
       spierr("dma error\n");
@@ -1202,6 +1258,7 @@ static void spi_dmatrxwait(struct rp23xx_spidev_s *priv)
     {
       spierr("dma error\n");
     }
+#endif
 
   rp23xx_dmastop(priv->txdmach);
   rp23xx_dmastop(priv->rxdmach);

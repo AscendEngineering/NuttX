@@ -151,6 +151,15 @@ config RP23XX_SPI_DMATHRESHOLD
 		by polling logic.  But we need a threshold value to determine what
 		is small.  That value is provided by RP23XX_SPI_DMATHRESHOLD.
 
+config RP23XX_SPI_DMA_TIMEOUT_MS
+	int "SPI DMA transfer timeout (ms)"
+	default 20
+	depends on RP23XX_SPI_DMA
+	---help---
+		Time limit for one SPI DMA transfer, added to the bus time of its
+		words.  At the limit the transfer stops and returns the data it
+		has.  0 waits with no limit.
+
 config RP23XX_SPI_DRIVER
 	bool "SPI character driver"
 	default y
